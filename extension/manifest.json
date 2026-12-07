@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "AI 附近美食評選",
+  "version": "1.0",
+  "description": "過濾 4.2 星 & 100+ 評論的美食，並使用 AI 與 RL 推薦！",
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "permissions": []
+}

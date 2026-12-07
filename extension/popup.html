@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 美食雷達｜台灣高評價餐廳探索</title>
+    <link rel="stylesheet" href="popup.css?v=4">
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <header class="navbar">
+        <div class="nav-left">
+            <a href="#explore" class="logo" id="logoLink">
+                <span class="logo-mark">食</span>
+                <span>AI 美食雷達</span>
+            </a>
+            <nav class="nav-links" aria-label="主要導覽">
+                <a href="#explore" class="nav-item active" data-view="explore">探索美食</a>
+                <a href="#favorites" class="nav-item" data-view="favorites">我的收藏 <span id="favCount" class="nav-badge">0</span></a>
+            </nav>
+        </div>
+
+        <div class="nav-right">
+            <div class="search-box">
+                <input type="search" id="keywordInput" placeholder="搜尋店名、料理或關鍵字..." aria-label="搜尋餐廳">
+            </div>
+            <div class="hub-pills" aria-label="快速切換商圈">
+                <button type="button" class="hub-pill active" data-lat="25.0339" data-lng="121.5644">台北</button>
+                <button type="button" class="hub-pill" data-lat="24.1520" data-lng="120.6630">台中</button>
+                <button type="button" class="hub-pill" data-lat="22.9920" data-lng="120.2010">台南</button>
+                <button type="button" class="hub-pill" data-lat="22.6350" data-lng="120.3020">高雄</button>
+            </div>
+        </div>
+    </header>
+
+    <div class="main-layout">
+        <!-- 左側：篩選器與列表 -->
+        <aside class="sidebar">
+            <div class="filters-panel" id="filtersPanel">
+                <div class="panel-heading">
+                    <div>
+                        <h2 id="panelTitle">尋找附近高評價美食</h2>
+                        <p class="subtitle">點擊右側地圖設定中心點，或直接切換上方城市。</p>
+                    </div>
+                    <span id="matchedSummary" class="matched-pill hidden"></span>
+                </div>
+
+                <div class="filter-controls">
+                    <div class="filter-group radius-group">
+                        <label for="searchRadius">🎯 搜尋半徑：<span id="radiusLabel" class="highlight-text">5</span> 公里</label>
+                        <input type="range" id="searchRadius" value="5" min="1" max="30" step="1">
+                    </div>
+
+                    <div class="filter-row">
+                        <div class="filter-group">
+                            <label for="minRating">⭐ 最低星級</label>
+                            <input type="number" id="minRating" value="4.0" step="0.1" min="1.0" max="5.0">
+                        </div>
+                        <div class="filter-group">
+                            <label for="minReviews">💬 最少評論</label>
+                            <input type="number" id="minReviews" value="100" step="50" min="0">
+                        </div>
+                    </div>
+
+                    <label class="checkbox-wrapper">
+                        <input type="checkbox" id="requireBlogger">
+                        <span>僅看網紅 / YouTuber 推薦</span>
+                    </label>
+
+                    <button id="scanBtn" class="btn-primary">立即掃描</button>
+                </div>
+            </div>
+
+            <div class="results-area">
+                <div id="loading" class="hidden loading-state">
+                    <div class="loader"></div>
+                    <p>正在比對美食快照與 AI 評價模型...</p>
+                </div>
+
+                <div id="resultContainer" class="hidden">
+                    <div class="categories-tabs" id="categoriesTabs"></div>
+                    <div id="restaurantList" class="restaurant-list"></div>
+                </div>
+            </div>
+
+            <footer class="status-footer">
+                <span id="statusText">載入資料狀態中...</span>
+            </footer>
+        </aside>
+
+        <!-- 右側：滿版地圖 -->
+        <main class="map-area">
+            <div id="mainMap"></div>
+        </main>
+    </div>
+
+    <!-- 找相似好店 Modal -->
+    <div id="similarModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="similarModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <p class="modal-kicker">混合式特徵比對（類別 + 料理詞 + 五維雷達餘弦相似度）</p>
+                    <h3 id="similarModalTitle">與「」相似的好店</h3>
+                </div>
+                <button type="button" id="closeSimilarBtn" class="modal-close" aria-label="關閉">✕</button>
+            </div>
+            <div class="modal-toolbar">
+                <label class="checkbox-inline">
+                    <input type="checkbox" id="lessWaitingToggle">
+                    <span>只看「更免排隊」的替代好店</span>
+                </label>
+                <span id="similarCount" class="modal-count"></span>
+            </div>
+            <div id="similarList" class="similar-list"></div>
+        </div>
+    </div>
+
+    <template id="restaurantTemplate">
+        <article class="restaurant-card">
+            <div class="card-header">
+                <div class="title-area">
+                    <div class="title-top">
+                        <span class="rank-badge"></span>
+                        <span class="cat-badge"></span>
+                        <span class="rest-distance-badge"></span>
+                    </div>
+                    <h3 class="rest-name"></h3>
+                    <div class="trait-tags"></div>
+                </div>
+                <div class="header-actions">
+                    <button type="button" class="btn-fav" title="加入收藏" aria-label="加入收藏">♡</button>
+                    <a class="google-link" href="#" target="_blank" rel="noopener noreferrer">地圖 ↗</a>
+                </div>
+            </div>
+
+            <div class="card-body">
+                <div class="metrics-grid">
+                    <div class="metric">
+                        <span class="metric-label">評價</span>
+                        <div class="metric-value"><strong class="rest-rating"></strong> ★</div>
+                        <div class="metric-sub"><span class="rest-reviews"></span> 則</div>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">情感 (ML)</span>
+                        <div class="metric-value"><strong class="rest-sentiment"></strong><small>/100</small></div>
+                    </div>
+                    <div class="metric">
+                        <span class="metric-label">推薦 (RL)</span>
+                        <div class="metric-value"><strong class="rest-qvalue"></strong></div>
+                    </div>
+                </div>
+
+                <div class="blogger-section hidden">
+                    <div class="blogger-names"></div>
+                </div>
+
+                <div class="chart-box">
+                    <canvas class="radar-chart-canvas"></canvas>
+                </div>
+
+                <div class="reference-data">
+                    <h4>AI 參考評論</h4>
+                    <ul class="review-list"></ul>
+                </div>
+            </div>
+
+            <div class="actions">
+                <button type="button" class="btn btn-similar">🔍 找相似好店</button>
+                <div class="action-buttons">
+                    <button type="button" class="btn btn-outline btn-dislike" title="不感興趣">👎</button>
+                    <button type="button" class="btn btn-fill btn-like">👍 推薦</button>
+                </div>
+            </div>
+        </article>
+    </template>
+
+    <!--EMBEDDED_SNAPSHOT-->
+    <script src="popup.js?v=4"></script>
+</body>
+</html>

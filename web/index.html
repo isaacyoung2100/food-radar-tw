@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>美食雷達｜用開放地圖資料找台灣附近的餐廳</title>
+    <meta name="description" content="在地圖上點一下或用目前位置，找附近的餐廳、咖啡廳：依料理、營業中、素食、外帶篩選。資料來自 OpenStreetMap，每週更新。">
+    <meta property="og:title" content="美食雷達｜台灣附近的餐廳">
+    <meta property="og:description" content="依料理、營業中、素食、外帶找附近的店。資料來自 OpenStreetMap，每週更新。">
+    <meta property="og:type" content="website">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="navbar">
+        <div class="nav-left">
+            <a href="#explore" class="logo" id="logoLink">
+                <span class="logo-mark">食</span>
+                <span>美食雷達</span>
+            </a>
+            <nav class="nav-links" aria-label="主要導覽">
+                <a href="#explore" class="nav-item active" data-view="explore">探索</a>
+                <a href="#favorites" class="nav-item" data-view="favorites">收藏 <span id="favCount" class="nav-badge">0</span></a>
+            </nav>
+        </div>
+        <div class="nav-right">
+            <div class="search-box">
+                <input type="search" id="keywordInput" placeholder="店名、料理、地址…" aria-label="搜尋餐廳">
+            </div>
+            <div class="hub-pills" aria-label="快速切換城市">
+                <button type="button" id="locateBtn" class="hub-pill locate" title="用目前位置">📍 我的位置</button>
+                <button type="button" class="hub-pill active" data-lat="25.0418" data-lng="121.5440">台北</button>
+                <button type="button" class="hub-pill" data-lat="24.1500" data-lng="120.6600">台中</button>
+                <button type="button" class="hub-pill" data-lat="22.9920" data-lng="120.2010">台南</button>
+                <button type="button" class="hub-pill" data-lat="22.6270" data-lng="120.3010">高雄</button>
+            </div>
+        </div>
+    </header>
+
+    <div class="main-layout">
+        <aside class="sidebar">
+            <div class="filters-panel" id="filtersPanel">
+                <div class="panel-heading">
+                    <div>
+                        <h2>找附近的店</h2>
+                        <p class="subtitle">點地圖設定中心點，或用上方的「我的位置」與城市。</p>
+                    </div>
+                    <span id="matchedSummary" class="matched-pill hidden"></span>
+                </div>
+
+                <div class="filter-controls">
+                    <div class="filter-group">
+                        <label for="searchRadius">搜尋半徑：<span id="radiusLabel" class="highlight-text">1.5</span> 公里</label>
+                        <input type="range" id="searchRadius" value="1.5" min="0.5" max="10" step="0.5">
+                    </div>
+
+                    <div class="chip-row" id="typeChips" role="group" aria-label="店的種類">
+                        <button type="button" class="chip active" data-type="">全部</button>
+                        <button type="button" class="chip" data-type="餐廳">餐廳</button>
+                        <button type="button" class="chip" data-type="咖啡廳">咖啡廳</button>
+                        <button type="button" class="chip" data-type="速食">速食</button>
+                        <button type="button" class="chip" data-type="冰品">冰品</button>
+                    </div>
+
+                    <div class="check-grid">
+                        <label class="checkbox-wrapper"><input type="checkbox" id="openNow"><span>現在營業中</span></label>
+                        <label class="checkbox-wrapper"><input type="checkbox" data-flag="veg"><span>素食友善</span></label>
+                        <label class="checkbox-wrapper"><input type="checkbox" data-flag="takeaway"><span>可外帶</span></label>
+                        <label class="checkbox-wrapper"><input type="checkbox" data-flag="wifi"><span>有 Wi-Fi</span></label>
+                    </div>
+
+                    <div class="filter-row">
+                        <label for="sortSelect">排序</label>
+                        <select id="sortSelect">
+                            <option value="distance">距離最近</option>
+                            <option value="liked">我按讚的優先</option>
+                            <option value="info">資訊最完整</option>
+                        </select>
+                    </div>
+                    <p class="hint" id="openHint" hidden>只會列出 OSM 上有寫營業時間、而且現在有開的店；沒寫的店不會出現。</p>
+                </div>
+            </div>
+
+            <div class="results-area">
+                <div id="loading" class="hidden loading-state">
+                    <div class="loader"></div>
+                    <p>載入附近的店…</p>
+                </div>
+                <div id="resultContainer" class="hidden">
+                    <div class="categories-tabs" id="categoriesTabs"></div>
+                    <div id="restaurantList" class="restaurant-list"></div>
+                    <button type="button" id="moreBtn" class="btn btn-more hidden">顯示更多</button>
+                </div>
+            </div>
+
+            <footer class="status-footer">
+                <span id="statusText">載入資料中…</span>
+            </footer>
+        </aside>
+
+        <main class="map-area">
+            <div id="mainMap" aria-label="地圖"></div>
+        </main>
+    </div>
+
+    <div id="similarModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="similarModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <p class="modal-kicker">同類型、料理相近，而且就在附近</p>
+                    <h3 id="similarModalTitle"></h3>
+                </div>
+                <button type="button" id="closeSimilarBtn" class="modal-close" aria-label="關閉">✕</button>
+            </div>
+            <div id="similarList" class="similar-list"></div>
+        </div>
+    </div>
+
+    <template id="restaurantTemplate">
+        <article class="restaurant-card">
+            <div class="card-header">
+                <div class="title-area">
+                    <div class="title-top">
+                        <span class="cat-badge"></span>
+                        <span class="type-badge"></span>
+                        <span class="open-badge"></span>
+                        <span class="rest-distance-badge"></span>
+                    </div>
+                    <h3 class="rest-name" tabindex="0" title="在地圖上顯示"></h3>
+                    <p class="rest-name-en"></p>
+                    <div class="trait-tags"></div>
+                </div>
+                <div class="header-actions">
+                    <button type="button" class="btn-fav" aria-label="加入收藏">♡</button>
+                </div>
+            </div>
+            <dl class="info-list"></dl>
+            <div class="actions">
+                <button type="button" class="btn btn-similar">找相似的店</button>
+                <div class="action-buttons">
+                    <a class="btn btn-outline map-link" target="_blank" rel="noopener noreferrer">Google 地圖 ↗</a>
+                    <button type="button" class="btn btn-outline btn-dislike" title="不想看到這家" aria-pressed="false">👎</button>
+                    <button type="button" class="btn btn-outline btn-like" title="喜歡，排序時優先" aria-pressed="false">👍</button>
+                </div>
+            </div>
+            <a class="osm-link" target="_blank" rel="noopener noreferrer">資料有誤？到 OpenStreetMap 修正</a>
+        </article>
+    </template>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>

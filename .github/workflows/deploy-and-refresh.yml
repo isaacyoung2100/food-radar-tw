@@ -1,54 +1,86 @@
-name: Refresh Snapshot & Deploy to GitHub Pages
+name: 更新資料並部署
 
+# 推送到 main：跑測試，用 repo 裡的 web/data 部署（快，不重抓資料）
+# 每週一台北時間 09:00、或手動執行：從 Geofabrik 下載台灣 OSM 檔重建資料，
+#   成功就把 web/data commit 回 main 再部署；失敗就用上一版資料部署，並讓這次執行顯示失敗，
+#   GitHub 會寄信通知——不再像以前那樣抓不到資料還顯示成功。
 on:
   push:
-    branches: ["main"]
+    branches: [main]
+  pull_request:
   schedule:
-    # Every Monday at 09:00 Asia/Taipei (01:00 UTC)
     - cron: "0 1 * * 1"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: pages
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests
+      - run: node --test tests/*.test.mjs
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
-      - name: Install collector dependencies
-        run: pip install requests numpy
+      - name: 重建 OSM 資料
+        id: refresh
+        if: github.event_name != 'push' || hashFiles('web/data/index.json') == ''
+        continue-on-error: true
+        run: |
+          pip install -r requirements.txt
+          curl -fsSL --retry 3 --retry-delay 30 -o taiwan.osm.pbf \
+            https://download.geofabrik.de/asia/taiwan-latest.osm.pbf
+          ls -lh taiwan.osm.pbf
+          python collector/collect.py taiwan.osm.pbf
 
-      - name: Refresh restaurant snapshot (with drop protection)
-        run: python backend/collect_restaurants.py || echo "Snapshot refresh fell back to existing baseline"
+      - name: 把新資料 commit 回 main
+        if: steps.refresh.outcome == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A web/data
+          if git diff --cached --quiet; then echo "資料沒有變化"; exit 0; fi
+          git commit -m "data: OSM 資料更新 $(jq -r .asOf web/data/index.json)（$(jq -r .count web/data/index.json) 家）"
+          git pull --rebase origin main
+          git push origin HEAD:main
 
-      - name: Build standalone public site
-        run: python build.py
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
-          path: "dist"
-
-      - name: Deploy to GitHub Pages
+          path: web
+      - name: 部署
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: 資料更新失敗就讓這次執行失敗
+        if: steps.refresh.outcome == 'failure'
+        run: |
+          echo "::error::OSM 資料更新失敗，網站沿用上一版資料。請看「重建 OSM 資料」那一步的紀錄。"
+          exit 1

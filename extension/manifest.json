@@ -1,10 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "AI 附近美食評選",
-  "version": "1.0",
-  "description": "過濾 4.2 星 & 100+ 評論的美食，並使用 AI 與 RL 推薦！",
+  "name": "美食雷達",
+  "version": "2.0.0",
+  "description": "點一下就打開美食雷達：用 OpenStreetMap 開放資料找台灣附近的餐廳、咖啡廳。",
   "action": {
-    "default_popup": "popup.html"
+    "default_title": "打開美食雷達"
   },
-  "permissions": []
+  "background": {
+    "service_worker": "background.js"
+  }
 }

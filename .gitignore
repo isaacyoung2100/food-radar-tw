@@ -1,6 +1,8 @@
 .venv/
 __pycache__/
 *.pyc
-backend/rl_qtable.json
-dist/
+.pytest_cache/
 .DS_Store
+# 收集器下載的 OSM 原始檔（約 330 MB）
+*.osm.pbf
+web/data.tmp/

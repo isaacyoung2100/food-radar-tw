@@ -53,9 +53,13 @@ jobs:
         id: refresh
         if: github.event_name != 'push' || hashFiles('web/data/index.json') == ''
         continue-on-error: true
+        timeout-minutes: 40
         run: |
           pip install -r requirements.txt
-          curl -fsSL --retry 3 --retry-delay 30 -o taiwan.osm.pbf \
+          # 一定要有時間上限：來源偶爾會慢到每秒幾十 KB（336 MB 要一個多小時），沒有上限的話
+          # 這一步會一直掛到 GitHub 的 6 小時上限，期間排在後面的部署全部卡住。
+          # 15 分鐘內抓不完就再試一次，還是不行就放棄，這次沿用上一版資料，下面會把這次執行標成失敗。
+          curl -fsSL --connect-timeout 30 --max-time 900 --retry 1 --retry-delay 30 -o taiwan.osm.pbf \
             https://download.geofabrik.de/asia/taiwan-latest.osm.pbf
           ls -lh taiwan.osm.pbf
           python collector/collect.py taiwan.osm.pbf

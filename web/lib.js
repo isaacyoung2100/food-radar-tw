@@ -1,7 +1,8 @@
 // 不碰 DOM 的邏輯：方格、距離、篩選、排序、找相似。網站和 Node 測試共用。
-import { isOpenAt } from "./hours.js";
+import { isOpenAt, taipeiClock } from "./hours.js";
 
-export const CATEGORIES_ORDER = ["日式", "中式", "泰式", "韓式", "火鍋", "西式", "咖啡廳", "綜合美食"];
+// 與 collector/classifier.py 的 CATEGORIES 一致
+export const CATEGORIES_ORDER = ["早餐", "中式", "日式", "韓式", "泰式", "越式", "火鍋", "西式", "咖啡廳", "飲料甜點", "素食", "綜合美食"];
 
 export function haversineKm(lat1, lon1, lat2, lon2) {
     const R = 6371;
@@ -29,28 +30,37 @@ export function tileKeysFor(lat, lng, radiusKm, tiles, scale = 50) {
     return keys;
 }
 
+/** 搜尋時不分「台／臺」、全形半形、大小寫 */
+export function normalizeText(s) {
+    return String(s || "").normalize("NFKC").toLowerCase().replaceAll("臺", "台");
+}
+
 /** 搜尋用的文字：店名、英文名、品牌、料理、特色、地址 */
 export function haystack(r) {
-    return [r.name, r.nameEn, r.brand, r.category, r.type, ...(r.cuisine || []), ...(r.traits || []), r.address]
-        .filter(Boolean).join(" ").toLowerCase();
+    return normalizeText([r.name, r.nameEn, r.brand, r.category, r.type, ...(r.cuisine || []), ...(r.traits || []), r.address]
+        .filter(Boolean).join(" "));
 }
 
 /**
  * filters: { lat, lng, radius, keyword, type, flags: [], openNow, now }
- * 回傳加上 distance_km 與 open（true/false/null）的新物件
+ * 回傳加上 dist（公里，排序用）、distance_km（四捨五入到 0.1，顯示用）與 open（true/false/null）的新物件
  */
 export function filterPlaces(pool, f) {
-    const kw = (f.keyword || "").trim().toLowerCase();
+    const words = normalizeText(f.keyword).split(/\s+/).filter(Boolean); // 「台北 拉麵」＝兩個詞都要有
+    const clock = taipeiClock(f.now); // 幾萬家店共用同一個「現在」，不要每家重算
     const out = [];
     for (const r of pool) {
         const d = haversineKm(f.lat, f.lng, r.lat, r.lng);
         if (d > f.radius) continue;
         if (f.type && r.type !== f.type) continue;
         if (f.flags?.length && !f.flags.every(x => (r.flags || []).includes(x))) continue;
-        if (kw && !haystack(r).includes(kw)) continue;
-        const open = r.hours ? isOpenAt(r.hours, f.now) : null;
+        if (words.length) {
+            const text = haystack(r);
+            if (!words.every(w => text.includes(w))) continue;
+        }
+        const open = r.hours ? isOpenAt(r.hours, clock) : null;
         if (f.openNow && open !== true) continue;
-        out.push({ ...r, distance_km: Math.round(d * 10) / 10, open });
+        out.push({ ...r, dist: d, distance_km: Math.round(d * 10) / 10, open });
     }
     return out;
 }
@@ -64,7 +74,7 @@ export function infoScore(r) {
 /** prefs: { id: 1（讚）| -1（不想看） } */
 export function sortPlaces(list, mode, prefs = {}) {
     const pref = r => prefs[r.id] || 0;
-    const byDist = (a, b) => a.distance_km - b.distance_km || a.id.localeCompare(b.id);
+    const byDist = (a, b) => a.dist - b.dist || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     const cmp = {
         distance: (a, b) => (pref(a) < 0) - (pref(b) < 0) || byDist(a, b),
         liked: (a, b) => pref(b) - pref(a) || byDist(a, b),
@@ -100,9 +110,9 @@ export function similarPlaces(target, pool, limit = 6, maxKm = 3) {
         const reasons = [];
         if (sameCat) reasons.push(`同為${c.category}`);
         reasons.push(...cuisine.slice(0, 2), ...traits.filter(t => !cuisine.includes(t)).slice(0, 1));
-        scored.push({ ...c, distance_km: Math.round(d * 10) / 10, reason: reasons.join(" · "), _s: score });
+        scored.push({ ...c, dist: d, distance_km: Math.round(d * 10) / 10, reason: reasons.join(" · "), _s: score });
     }
-    scored.sort((a, b) => b._s - a._s || a.distance_km - b.distance_km);
+    scored.sort((a, b) => b._s - a._s || a.dist - b.dist);
     return scored.slice(0, limit);
 }
 
@@ -111,9 +121,33 @@ export function osmUrl(id) {
     return `https://www.openstreetmap.org/${kind}/${id.slice(1)}`;
 }
 
+/**
+ * 有地址就用「店名 + 地址」搜尋。沒有地址時（OSM 上超過一半的店沒填）只搜店名會找到別家分店
+ * ——全台有近千家八方雲集——所以改成在這家店的座標附近搜店名。
+ */
 export function mapsUrl(r) {
-    const q = r.address ? `${r.name} ${r.address}` : r.name;
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+    if (r.address) {
+        return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.name} ${r.address}`)}`;
+    }
+    return `https://www.google.com/maps/search/${encodeURIComponent(r.name)}/@${r.lat},${r.lng},18z`;
+}
+
+/** 地圖上最多畫幾個點：依距離取最近的 limit 家，順序不保證 */
+export function nearest(list, limit) {
+    if (list.length <= limit) return list;
+    return [...list].sort((a, b) => a.dist - b.dist).slice(0, limit);
+}
+
+/**
+ * OSM 的電話欄位常一次寫好幾支（用 ; 分開），也可能帶分機。
+ * 回傳 [{ text, tel }]：text 照原樣顯示，tel 是可以撥的號碼（去掉分機，分機沒辦法直撥）。
+ */
+export function phoneLinks(phone) {
+    return String(phone || "").split(/[;、]|\s\/\s|,\s/).map(s => s.trim()).filter(Boolean).map(text => {
+        const main = text.split(/#|轉|分機|\bext\b|\bx\b/i)[0];
+        const digits = main.replace(/[^\d+]/g, "");
+        return { text, tel: digits.length >= 7 ? `tel:${digits}` : "" };
+    });
 }
 
 /** 只放行 http(s) 網址，擋掉 javascript: 之類 */

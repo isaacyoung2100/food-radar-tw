@@ -54,4 +54,16 @@
     <tag k="name" v="測試麻辣鍋"/>
     <tag k="cuisine" v="hot_pot"/>
   </way>
+  <!-- 店名寫明已歇業：不收 -->
+  <node id="20" lat="25.0419" lon="121.5441" version="1">
+    <tag k="amenity" v="restaurant"/>
+    <tag k="name" v="老街麵館(已歇業)"/>
+  </node>
+  <!-- OSM 沒填素食標記，但店名自己寫了；料理寫了好幾種，以第一個為主 -->
+  <node id="21" lat="24.1500" lon="120.6600" version="1">
+    <tag k="amenity" v="restaurant"/>
+    <tag k="name" v="天慈素食"/>
+    <tag k="cuisine" v="teppanyaki;chinese"/>
+    <tag k="phone" v="+886 4 2222 3333;+886 912 345 678"/>
+  </node>
 </osm>

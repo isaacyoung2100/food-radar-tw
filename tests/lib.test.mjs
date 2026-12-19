@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     tileKeysFor, filterPlaces, sortPlaces, groupByCategory, similarPlaces, osmUrl, safeUrl, haversineKm,
+    mapsUrl, phoneLinks, nearest,
 } from "../web/lib.js";
 
 const NOON_MON = new Date("2026-12-14T12:00:00+08:00");
@@ -70,4 +71,49 @@ test("連結：OSM 物件網址、只放行 http(s)", () => {
 test("距離計算大致正確（台北到台中約 130 公里）", () => {
     const d = haversineKm(25.0418, 121.5440, 24.15, 120.66);
     assert.ok(d > 125 && d < 140, String(d));
+});
+
+test("搜尋：不分台／臺、全形半形；空白隔開的詞要全部符合", () => {
+    const shops = [
+        P({ id: "a", name: "臺北牛肉麵", lat: 25.0420, lng: 121.5440, address: "臺北市大安區" }),
+        P({ id: "b", name: "台北拉麵", lat: 25.0421, lng: 121.5440, cuisine: ["拉麵"] }),
+        P({ id: "c", name: "ＡＢＣ咖啡", lat: 25.0422, lng: 121.5440 }),
+    ];
+    const find = (keyword) => filterPlaces(shops, { ...base, keyword }).map(r => r.id).sort();
+    assert.deepEqual(find("台北"), ["a", "b"]);
+    assert.deepEqual(find("臺北"), ["a", "b"]);
+    assert.deepEqual(find("abc"), ["c"]);
+    assert.deepEqual(find("台北 拉麵"), ["b"]);
+    assert.deepEqual(find("  "), ["a", "b", "c"]);
+});
+
+test("Google 地圖連結：沒地址的店用座標限定在附近，才不會開到別家分店", () => {
+    const withAddr = mapsUrl({ name: "八方雲集", address: "臺北市忠孝東路1號", lat: 25.04, lng: 121.54 });
+    assert.equal(new URL(withAddr).searchParams.get("query"), "八方雲集 臺北市忠孝東路1號");
+    const noAddr = mapsUrl({ name: "八方雲集 A&B", lat: 25.0418, lng: 121.544 });
+    assert.equal(noAddr, `https://www.google.com/maps/search/${encodeURIComponent("八方雲集 A&B")}/@25.0418,121.544,18z`);
+});
+
+test("電話：多支號碼拆開、分機不併進撥號連結", () => {
+    assert.deepEqual(phoneLinks("+886 2 2771 1234"), [{ text: "+886 2 2771 1234", tel: "tel:+886227711234" }]);
+    assert.deepEqual(phoneLinks("+886 4 2222 3333;+886 912 345 678").map(p => p.tel), ["tel:+886422223333", "tel:+886912345678"]);
+    assert.deepEqual(phoneLinks("02-2771-1234#120"), [{ text: "02-2771-1234#120", tel: "tel:0227711234" }]);
+    assert.deepEqual(phoneLinks("04-22223333 轉645")[0].tel, "tel:0422223333");
+    assert.deepEqual(phoneLinks("無"), [{ text: "無", tel: "" }]);
+    assert.deepEqual(phoneLinks(undefined), []);
+});
+
+test("地圖點數上限：取最近的幾家", () => {
+    const list = filterPlaces(pool, base);
+    assert.deepEqual(nearest(list, 10).length, 3);
+    assert.deepEqual(nearest(list, 2).map(r => r.id), ["n1", "n3"]);
+});
+
+test("排序用實際距離，不是四捨五入後的 0.1 公里", () => {
+    // 兩家都顯示 0.0 km，但 near 真的比較近
+    const two = [
+        P({ id: "a-far", name: "遠 40 公尺", lat: 25.04216, lng: 121.5440 }),
+        P({ id: "z-near", name: "近 10 公尺", lat: 25.04189, lng: 121.5440 }),
+    ];
+    assert.deepEqual(sortPlaces(filterPlaces(two, base), "distance").map(r => r.id), ["z-near", "a-far"]);
 });

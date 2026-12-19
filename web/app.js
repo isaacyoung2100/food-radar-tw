@@ -2,12 +2,15 @@
 // 所有店名、地址等都是 OSM 上任何人可編輯的文字——一律用 textContent 放進畫面，不拼 HTML。
 import {
     tileKeysFor, filterPlaces, sortPlaces, groupByCategory, similarPlaces,
-    osmUrl, mapsUrl, safeUrl,
+    osmUrl, mapsUrl, safeUrl, nearest, phoneLinks,
 } from "./lib.js";
+import { describeHours } from "./hours.js";
 
 const FAV_KEY = "food_radar_favorites_v2";
 const PREF_KEY = "food_radar_prefs_v2";
+const PLACE_KEY = "food_radar_place_v1"; // 上次看的地點與範圍，下次打開接著看
 const PAGE = 40;
+const MAX_PINS = 1500; // 地圖上最多畫幾家：再多手機拖地圖會卡，也分不出誰是誰
 const FLAG_LABEL = { veg: "素食友善", takeaway: "可外帶", delivery: "外送", outdoor: "戶外座位", wheelchair: "無障礙", wifi: "Wi-Fi" };
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +37,21 @@ function store(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 無痕模式或空間滿：不影響瀏覽 */ }
 }
 const favorites = () => load(FAV_KEY, []);
+function rememberPlace() { store(PLACE_KEY, { lat: state.lat, lng: state.lng, radius: state.radius }); }
+/** 存的東西可能被改壞或是別的版本留下的：不在台灣範圍內、不是數字就當沒存過 */
+function restorePlace() {
+    const p = load(PLACE_KEY, null);
+    const slider = $("searchRadius");
+    if (!p || !(p.lat >= 21 && p.lat <= 27 && p.lng >= 117 && p.lng <= 123)) return;
+    state.lat = p.lat; state.lng = p.lng;
+    if (p.radius >= Number(slider.min) && p.radius <= Number(slider.max)) {
+        state.radius = p.radius;
+        slider.value = p.radius;
+        $("radiusLabel").textContent = p.radius;
+    }
+    document.querySelectorAll(".hub-pill").forEach(b => b.classList.toggle("active",
+        Number(b.dataset.lat) === p.lat && Number(b.dataset.lng) === p.lng));
+}
 const prefs = () => load(PREF_KEY, {});
 
 function toggleFavorite(r) {
@@ -41,7 +59,7 @@ function toggleFavorite(r) {
     const i = list.findIndex(x => x.id === r.id);
     if (i >= 0) list.splice(i, 1);
     else {
-        const { distance_km, open, ...plain } = r; // 存原始資料，距離與營業狀態每次重算
+        const { dist, distance_km, open, ...plain } = r; // 存原始資料，距離與營業狀態每次重算
         list.unshift(plain);
     }
     store(FAV_KEY, list);
@@ -63,7 +81,8 @@ async function loadIndex() {
 }
 function loadTile(key) {
     if (!state.tiles.has(key)) {
-        const p = fetch(`data/tiles/${key}.json?v=${state.index.asOf}`)
+        // 用產生時間當版本：同一天重建兩次時 asOf 一樣，舊的方格檔會卡在瀏覽器快取裡
+        const p = fetch(`data/tiles/${key}.json?v=${encodeURIComponent(state.index.generatedAt || state.index.asOf)}`)
             .then(r => { if (!r.ok) throw new Error(`${key} HTTP ${r.status}`); return r.json(); })
             .catch(err => { state.tiles.delete(key); throw err; });
         state.tiles.set(key, p);
@@ -126,6 +145,7 @@ function showMessage(title, body) {
     $("restaurantList").replaceChildren(box);
     $("moreBtn").classList.add("hidden");
     pins.clearLayers();
+    setPinNote("");
 }
 
 // ---------- 畫面 ----------
@@ -178,16 +198,20 @@ function appendCards(list) {
     more.textContent = `顯示更多（還有 ${list.length - state.shown} 家）`;
 }
 
-function addInfo(dl, label, value, href) {
-    if (!value) return;
+/** links: [{ text, href }]，href 空的就只顯示文字；多筆用頓號隔開 */
+function addInfo(dl, label, links) {
+    links = links.filter(x => x.text);
+    if (!links.length) return;
     const dt = document.createElement("dt"); dt.textContent = label;
     const dd = document.createElement("dd");
-    if (href) {
+    links.forEach(({ text, href }, i) => {
+        if (i) dd.append("、");
+        if (!href) { dd.append(text); return; }
         const a = document.createElement("a");
-        a.href = href; a.textContent = value;
+        a.href = href; a.textContent = text;
         if (!href.startsWith("tel:")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
         dd.append(a);
-    } else dd.textContent = value;
+    });
     dl.append(dt, dd);
 }
 
@@ -223,12 +247,12 @@ function card(r) {
     (r.flags || []).forEach(f => { const s = document.createElement("span"); s.className = "trait-tag flag"; s.textContent = FLAG_LABEL[f] || f; tags.append(s); });
 
     const dl = node.querySelector(".info-list");
-    addInfo(dl, "營業時間", r.hours);
-    addInfo(dl, "地址", r.address);
-    addInfo(dl, "電話", r.phone, r.phone ? `tel:${r.phone.replace(/[^\d+]/g, "")}` : "");
+    addInfo(dl, "營業時間", [{ text: describeHours(r.hours) || r.hours }]);
+    addInfo(dl, "地址", [{ text: r.address }]);
+    addInfo(dl, "電話", phoneLinks(r.phone).map(p => ({ text: p.text, href: p.tel })));
     const site = safeUrl(r.website);
-    addInfo(dl, "網站", site ? new URL(site).hostname.replace(/^www\./, "") : "", site);
-    addInfo(dl, "品牌", r.brand && r.brand !== r.name ? r.brand : "");
+    addInfo(dl, "網站", [{ text: site ? new URL(site).hostname.replace(/^www\./, "") : "", href: site }]);
+    addInfo(dl, "品牌", [{ text: r.brand && r.brand !== r.name ? r.brand : "" }]);
     if (!dl.children.length) dl.remove();
 
     const fav = node.querySelector(".btn-fav");
@@ -258,27 +282,45 @@ function card(r) {
     return node;
 }
 
+/** 瀏覽器可能還快取著舊版 index.html（沒有這個元素），所以找不到就算了 */
+function setPinNote(text) {
+    const note = $("pinNote");
+    if (!note) return;
+    note.hidden = !text;
+    note.textContent = text;
+}
+
+function popupFor(r) {
+    const box = document.createElement("div");
+    const b = document.createElement("strong"); b.textContent = r.name;
+    const s = document.createElement("div"); s.textContent = [r.category, r.type, r.open === true ? "營業中" : r.open === false ? "休息中" : ""].filter(Boolean).join(" · ");
+    const a = document.createElement("a");
+    a.href = mapsUrl(r); a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.textContent = `Google 地圖 ↗（${r.distance_km} km）`;
+    box.append(b, s, a);
+    return box;
+}
+
 function drawPins(list) {
     pins.clearLayers();
-    for (const r of list) {
+    const shown = nearest(list, MAX_PINS);
+    for (const r of shown) {
         const m = L.circleMarker([r.lat, r.lng], {
             radius: 6, color: "#ffffff", weight: 1.5,
             fillColor: r.open === false ? "#9aa59e" : "#1f5c43", fillOpacity: 0.9,
         });
-        const box = document.createElement("div");
-        const b = document.createElement("strong"); b.textContent = r.name;
-        const s = document.createElement("div"); s.textContent = [r.category, r.type, r.open === true ? "營業中" : r.open === false ? "休息中" : ""].filter(Boolean).join(" · ");
-        box.append(b, s);
-        m.bindPopup(box);
+        m.bindPopup(() => popupFor(r)); // 點了才建內容，不要先做幾千個沒人看的 popup
         pins.addLayer(m);
     }
+    setPinNote(shown.length === list.length ? "" :
+        `地圖只畫最近的 ${shown.length.toLocaleString("zh-TW")} 家（共 ${list.length.toLocaleString("zh-TW")} 家），清單仍是全部。`);
 }
 
 // ---------- 收藏 ----------
 function favoriteResults() {
-    const kw = $("keywordInput").value.trim().toLowerCase();
-    const now = new Date();
-    return filterPlaces(favorites(), { lat: state.lat, lng: state.lng, radius: Infinity, keyword: kw, now });
+    return filterPlaces(favorites(), {
+        lat: state.lat, lng: state.lng, radius: Infinity, keyword: $("keywordInput").value, now: new Date(),
+    });
 }
 function renderFavorites() {
     $("categoriesTabs").replaceChildren();
@@ -338,6 +380,7 @@ function closeSimilar() { $("similarModal").classList.add("hidden"); }
 // ---------- 地圖與事件 ----------
 function setCenter(lat, lng, pan) {
     state.lat = lat; state.lng = lng;
+    rememberPlace();
     centerMarker.setLatLng([lat, lng]);
     circle.setLatLng([lat, lng]);
     if (pan) map.fitBounds(circle.getBounds(), { padding: [20, 20] });
@@ -369,7 +412,7 @@ function bindEvents() {
         $("radiusLabel").textContent = state.radius;
         circle.setRadius(state.radius * 1000);
     });
-    radius.addEventListener("change", runScan);
+    radius.addEventListener("change", () => { rememberPlace(); runScan(); });
 
     document.querySelectorAll(".hub-pill[data-lat]").forEach(btn => btn.addEventListener("click", () => {
         document.querySelectorAll(".hub-pill").forEach(b => b.classList.toggle("active", b === btn));
@@ -432,6 +475,7 @@ function updateFooter() {
 
 async function main() {
     syncFavCount();
+    restorePlace();
     initMap();
     bindEvents();
     if (location.hash === "#favorites") switchView("favorites");

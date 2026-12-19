@@ -12,6 +12,7 @@
           integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
             integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231f5c43'/%3E%3Ctext x='32' y='46' font-size='40' text-anchor='middle' fill='%23fff' font-family='sans-serif'%3E食%3C/text%3E%3C/svg%3E">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -90,6 +91,7 @@
                     <p>載入附近的店…</p>
                 </div>
                 <div id="resultContainer" class="hidden">
+                    <p class="hint" id="pinNote" hidden></p>
                     <div class="categories-tabs" id="categoriesTabs"></div>
                     <div id="restaurantList" class="restaurant-list"></div>
                     <button type="button" id="moreBtn" class="btn btn-more hidden">顯示更多</button>

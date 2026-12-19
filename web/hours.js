@@ -74,6 +74,16 @@ function parseRule(rule) {
  */
 export function parseHours(text) {
     if (typeof text !== "string" || !text.trim()) return null;
+    // 很多店寫的是一模一樣的字串（「Mo-Su 11:00-22:00」），解析過就記下來
+    if (!parsed.has(text)) {
+        if (parsed.size > 5000) parsed.clear();
+        parsed.set(text, parseUncached(text));
+    }
+    return parsed.get(text);
+}
+const parsed = new Map();
+
+function parseUncached(text) {
     const week = Array.from({ length: 7 }, () => []);
     const normalized = text
         .replace(DAY_COMMA_SPACE, "$1,")
@@ -90,22 +100,67 @@ export function parseHours(text) {
     return week;
 }
 
-/** 台北時間的星期（0=週一）與分鐘 */
-function taipeiNow(date) {
-    const parts = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Taipei", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }).formatToParts(date);
+// 建立 Intl.DateTimeFormat 很貴（每次約 0.2 毫秒），整個模組共用一個
+const TAIPEI = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Taipei", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+/** 台北時間的星期（0=週一）與分鐘。要判斷很多家店時先算一次，再把結果傳給 isOpenAt */
+export function taipeiClock(date = new Date()) {
+    const parts = TAIPEI.formatToParts(date);
     const get = (t) => parts.find(p => p.type === t).value;
     const day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(get("weekday"));
     return { day, min: Number(get("hour")) * 60 + Number(get("minute")) };
 }
 
-/** true＝營業中、false＝休息中、null＝不知道 */
-export function isOpenAt(text, date = new Date()) {
+/**
+ * true＝營業中、false＝休息中、null＝不知道。
+ * when 可以是 Date，或 taipeiClock() 算好的 { day, min }。
+ */
+export function isOpenAt(text, when = new Date()) {
     const week = parseHours(text);
     if (!week) return null;
-    const { day, min } = taipeiNow(date);
+    const { day, min } = when instanceof Date ? taipeiClock(when) : when;
     if (week[day].some(([a, b]) => min >= a && min < b)) return true;
     const prev = (day + 6) % 7; // 前一天跨午夜延續過來的時段
     return week[prev].some(([a, b]) => b > 1440 && min + 1440 >= a && min + 1440 < b);
+}
+
+const DAY_ZH = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
+const clock = (m) => `${String(Math.floor((m % 1440) / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+function spansText(spans) {
+    if (!spans.length) return "公休";
+    const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+    if (sorted.length === 1 && sorted[0][0] === 0 && sorted[0][1] === 1440) return "24 小時";
+    return sorted.map(([a, b]) => `${clock(a)}–${b === 1440 ? "24:00" : clock(b)}`).join("、");
+}
+
+/** [0,1,2,3,4] → 「週一至週五」、[5,6] → 「週六、週日」、[0,2] → 「週一、週三」 */
+function daysText(days) {
+    const runs = [];
+    for (const d of days) {
+        const last = runs[runs.length - 1];
+        if (last && last[1] === d - 1) last[1] = d; else runs.push([d, d]);
+    }
+    return runs.map(([a, b]) => a === b ? DAY_ZH[a] : b === a + 1 ? `${DAY_ZH[a]}、${DAY_ZH[b]}` : `${DAY_ZH[a]}至${DAY_ZH[b]}`).join("、");
+}
+
+/**
+ * 把 OSM 的寫法換成看得懂的中文：「Mo-Fr 11:00-21:00; Sa,Su off」→「週一至週五 11:00–21:00；週六、週日 公休」。
+ * 看不懂的寫法回傳 null，呼叫的人照原文顯示就好。
+ */
+export function describeHours(text) {
+    const week = parseHours(text);
+    if (!week) return null;
+    const groups = new Map(); // 時段文字 → 哪幾天
+    week.forEach((spans, d) => {
+        const key = spansText(spans);
+        groups.set(key, [...(groups.get(key) || []), d]);
+    });
+    if (groups.size === 1) {
+        const [only] = groups.keys();
+        return only === "公休" ? null : only === "24 小時" ? "24 小時營業" : `每天 ${only}`;
+    }
+    return [...groups].map(([spans, days]) => `${daysText(days)} ${spans}`).join("；");
 }

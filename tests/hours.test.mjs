@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseHours, isOpenAt } from "../web/hours.js";
+import { parseHours, isOpenAt, describeHours, taipeiClock } from "../web/hours.js";
 
 // 台北時間 → Date（UTC+8，台灣沒有日光節約）
 const tpe = (iso) => new Date(`${iso}+08:00`);
@@ -75,4 +75,29 @@ test("看不懂就回傳 null，不要猜", () => {
     for (const h of ["", "Jan-Mar Mo-Fr 10:00-18:00", "sunrise-sunset", "11:00+", "依現場公告", "Mo-Fr", undefined]) {
         assert.equal(isOpenAt(h, MON_NOON), null, String(h));
     }
+});
+
+test("中文顯示：把 OSM 寫法換成看得懂的字", () => {
+    assert.equal(describeHours("Mo-Su 11:00-22:00"), "每天 11:00–22:00");
+    assert.equal(describeHours("11:00-15:30, 17:00-20:30"), "每天 11:00–15:30、17:00–20:30");
+    assert.equal(describeHours("24/7"), "24 小時營業");
+    assert.equal(describeHours("Mo-Fr 11:00-21:00; Sa,Su 11:00-22:00"), "週一至週五 11:00–21:00；週六、週日 11:00–22:00");
+    assert.equal(describeHours("Mo-Sa 11:30-14:30,17:00-21:00; Su off"), "週一至週六 11:30–14:30、17:00–21:00；週日 公休");
+    assert.equal(describeHours("09:00-13:30,16:00-20:30; We off"), "週一、週二、週四至週日 09:00–13:30、16:00–20:30；週三 公休");
+    assert.equal(describeHours("Mo-Su 18:00-02:00"), "每天 18:00–02:00");
+    assert.equal(describeHours("Mo-Fr 07:00-13:30,16:30-24:00"), "週一至週五 07:00–13:30、16:30–24:00；週六、週日 公休");
+});
+
+test("中文顯示：看不懂就回傳 null，讓畫面照原文顯示", () => {
+    assert.equal(describeHours("sunrise-sunset"), null);
+    assert.equal(describeHours("Jan-Mar 10:00-18:00"), null);
+    assert.equal(describeHours(""), null);
+});
+
+test("判斷很多家店時可以共用同一個算好的時間", () => {
+    const now = taipeiClock(MON_NOON);
+    assert.deepEqual(now, { day: 0, min: 720 });
+    assert.equal(isOpenAt("Mo-Fr 11:00-21:00", now), true);
+    assert.equal(isOpenAt("Sa,Su 11:00-21:00", now), false);
+    assert.deepEqual(taipeiClock(tpe("2026-12-20T23:59:00")), { day: 6, min: 1439 });
 });

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import shutil
 import sys
 from datetime import datetime, timezone, timedelta
@@ -30,7 +31,7 @@ from pathlib import Path
 import osmium
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from classifier import classify_restaurant, extract_style_traits  # noqa: E402
+from classifier import classify_restaurant, extract_style_traits, looks_vegetarian  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "web" / "data"
@@ -55,17 +56,37 @@ CUISINE_LABEL = {
     "dessert": "甜點", "cake": "蛋糕", "bakery": "烘焙", "ice_cream": "冰品", "shaved_ice": "刨冰",
     "regional": "地方菜", "asian": "亞洲", "international": "異國", "fish": "魚料理", "rice": "飯類",
     "congee": "粥", "soup": "湯品", "kebab": "沙威瑪", "donut": "甜甜圈", "crepe": "可麗餅",
+    "teppanyaki": "鐵板燒", "local": "在地料理", "beef_bowl": "牛丼", "donburi": "丼飯", "katsudon": "豬排丼",
+    "fried_food": "炸物", "friture": "炸物", "juice": "果汁", "oriental": "東方料理", "buffet": "自助餐",
+    "rice_dumpling": "肉粽", "bento": "便當", "indonesian": "印尼", "pancake": "煎餅", "cafe": "咖啡",
+    "diner": "美式餐館", "mediterranean": "地中海", "hakka": "客家", "bagel": "貝果", "bistro": "餐酒館",
+    "salad": "沙拉", "grill": "燒烤", "waffle": "鬆餅", "deli": "熟食", "italian_pizza": "披薩",
+    "drinks": "飲料", "drink": "飲料", "fish_and_chips": "炸魚薯條", "german": "德式", "european": "歐式",
+    "bread": "麵包", "loumei": "滷味", "health_food": "健康餐", "fast_food": "速食", "hot_dog": "熱狗",
+    "teahouse": "茶館", "rice_noodle": "米粉", "snack": "小吃", "tofupudding": "豆花", "fries": "薯條",
+    "beef_noodles": "牛肉麵", "beef noodles": "牛肉麵", "pastry": "糕點", "sausage": "香腸", "tacos": "塔可",
+    "thick_soup": "羹湯", "japanese_food": "日式", "turkish": "土耳其", "takoyaki": "章魚燒",
+    "savory_pancakes": "煎餅", "beef_soup": "牛肉湯", "greek": "希臘", "toast": "吐司", "korea": "韓式",
+    "hawaiian": "夏威夷", "frozen_yogurt": "優格冰", "sichuanese": "川菜", "shanghai": "上海菜",
+    "nepalese": "尼泊爾", "filipino": "菲律賓", "singapore": "新加坡", "middle_eastern": "中東", "poke": "夏威夷蓋飯",
+    "lunch": "午餐", "tofu": "豆腐", "beef": "牛肉", "yakiniku": "燒肉", "okonomiyaki": "大阪燒", "gyudon": "牛丼",
 }
+
+# 店名上直接寫了已經不營業的。OSM 的正規做法是把 amenity 改成 disused:amenity（那種本來就不會被收進來），
+# 但有些編輯者只在店名後面加註
+CLOSED_NAME = re.compile(r"歇業|停業|結束營業|暫停營業|已關閉|已搬遷|permanently closed", re.IGNORECASE)
 
 YES = {"yes", "only", "limited"}
 
 
-def flags_of(tags) -> list[str]:
-    """OSM 的屬性標記 → 網站上的篩選旗標（只收 OSM 明確寫了的）。"""
+def flags_of(tags, name: str = "") -> list[str]:
+    """OSM 的屬性標記 → 網站上的篩選旗標（只收 OSM 明確寫了的，或店名自己寫明是素食的）。"""
     out = []
     veg = tags.get("diet:vegetarian", "")
     vegan = tags.get("diet:vegan", "")
-    if veg in YES or vegan in YES or "vegetarian" in tags.get("cuisine", "") or "vegan" in tags.get("cuisine", ""):
+    cuisine = tags.get("cuisine", "")
+    if (veg in YES or vegan in YES or "vegetarian" in cuisine or "vegan" in cuisine
+            or "素食" in cuisine or "蔬食" in cuisine or looks_vegetarian(name)):
         out.append("veg")
     if tags.get("takeaway", "") in YES:
         out.append("takeaway")
@@ -93,7 +114,7 @@ def address_of(tags) -> str:
 
 def record_of(kind: str, osm_id: int, tags, lat: float, lng: float) -> dict | None:
     name = (tags.get("name:zh") or tags.get("name") or "").strip()
-    if len(name) < 2:
+    if len(name) < 2 or CLOSED_NAME.search(name):
         return None
     amenity = tags.get("amenity", "")
     category = classify_restaurant(name, {"cuisine": tags.get("cuisine", ""), "amenity": amenity})
@@ -110,12 +131,12 @@ def record_of(kind: str, osm_id: int, tags, lat: float, lng: float) -> dict | No
         "nameEn": (tags.get("name:en") or "").strip(),
         "brand": (tags.get("brand:zh") or tags.get("brand") or "").strip(),
         "cuisine": [CUISINE_LABEL.get(c.lower(), c) for c in cuisines][:4],
-        "traits": extract_style_traits(name, category),
+        "traits": extract_style_traits(name),
         "hours": (tags.get("opening_hours") or "").strip(),
         "address": address_of(tags),
         "phone": (tags.get("phone") or tags.get("contact:phone") or "").strip(),
         "website": (tags.get("website") or tags.get("contact:website") or "").strip(),
-        "flags": flags_of(tags),
+        "flags": flags_of(tags, name),
     }
     rec.update({k: v for k, v in optional.items() if v})
     return rec
@@ -170,7 +191,23 @@ def distance_m(a: dict, b: dict) -> float:
     return math.hypot(dx, dy)
 
 
-def write(items: list[dict], out: Path, force: bool) -> dict:
+def data_time(source: Path) -> datetime | None:
+    """這份 OSM 檔的資料時間（Geofabrik 的檔頭有寫）。手寫的 .osm 測試檔沒有，回傳 None。"""
+    reader = osmium.io.Reader(str(source))
+    try:
+        stamp = reader.header().get("osmosis_replication_timestamp") or reader.header().get("timestamp")
+    finally:
+        reader.close()
+    if not stamp:
+        return None
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def write(items: list[dict], out: Path, force: bool, as_of: datetime | None = None) -> dict:
+    """as_of：OSM 資料本身的時間。沒給就當成現在（網站頁尾的「更新於」顯示的是這個）。"""
     index_path = out / "index.json"
     if index_path.exists() and not force:
         prev = json.loads(index_path.read_text(encoding="utf-8")).get("count", 0)
@@ -183,7 +220,8 @@ def write(items: list[dict], out: Path, force: bool) -> dict:
 
     now = datetime.now(timezone.utc)
     index = {
-        "asOf": now.astimezone(TAIPEI).date().isoformat(),
+        # 資料是哪一天的，不是程式哪一天跑的：下載到舊檔時，頁尾就會老實顯示舊日期
+        "asOf": (as_of or now).astimezone(TAIPEI).date().isoformat(),
         "generatedAt": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
         "source": "OpenStreetMap contributors (ODbL), via Geofabrik",
         "tileScale": TILE_SCALE,
@@ -211,8 +249,11 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="略過資料量驟減的保護")
     args = ap.parse_args(argv)
     items = collect(args.source)
-    index = write(items, args.out, args.force)
-    print(f"收錄 {index['count']} 家、{len(index['tiles'])} 個方格 → {args.out}")
+    as_of = data_time(args.source)
+    index = write(items, args.out, args.force, as_of)
+    print(f"收錄 {index['count']} 家、{len(index['tiles'])} 個方格、資料日期 {index['asOf']} → {args.out}")
+    if as_of and datetime.now(timezone.utc) - as_of > timedelta(days=10):
+        print(f"::warning::下載到的 OSM 檔是 {index['asOf']} 的，已經超過 10 天沒更新")
 
 
 if __name__ == "__main__":
